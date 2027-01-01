@@ -104,6 +104,8 @@ const ROSTER = {
     name:'Озон', genitive:'Озона', maxHp:1000, speed:5.8, blockSpeed:3.5, jump:-14.2,
     thumb:'assets/characters/brick/brick-9000-2.png', rebound:true, cpu:'turtle', cpuActions:[200,220,250,260],
     hitReactions:{heavy:5002, lowBlock:151, crouchLight:5020, crouchHeavy:5022},
+    damage:{250:90},
+    attackStep:{250:{ticks:6, speed:7.4}},
     body:{ halfW:82, standH:438, crouchH:318, push:75 },
   },
   urban: {
@@ -117,7 +119,7 @@ const ROSTER = {
     name:'Маслач', genitive:'Маслача', maxHp:1000, speed:6, blockSpeed:3.7, jump:-13.8,
     thumb:'assets/characters/maslo/maslo-9000-2.png', rebound:false, cpu:'brawler', cpuActions:[200,220,250,260],
     hitReactions:{heavy:5002, lowBlock:151, crouchLight:5020, crouchHeavy:5022},
-    body:{ halfW:70, standH:440, crouchH:280, push:66 },
+    body:{ halfW:80, standH:440, crouchH:280, push:66 },
   },
 };
 const CPU_PROFILES = {
@@ -136,6 +138,15 @@ const PROXY_GUARD_RANGE = 400;
 const FACING_DEADZONE = 32;
 const BACKWALK_FACTOR = 0.84;
 const KO_SLOW_TICKS = 66;
+const HITBOX_PAD_FRONT = 10;
+const HITBOX_PAD_Y = 10;
+const ATTACK_STEP = {
+  200: { ticks: 5, speed: 2.2 },
+  220: { ticks: 6, speed: 2.8 },
+  250: { ticks: 5, speed: 2.4 },
+  260: { ticks: 6, speed: 2.8 },
+  270: { ticks: 5, speed: 2.2 },
+};
 
 // Read startup, active frames and reach from the same data used by hitBox().
 function cpuMoveData(name, code) {
@@ -147,10 +158,12 @@ function cpuMoveData(name, code) {
     if (!frame.box) continue;
     startup = Math.min(startup, start);
     end = duration;
-    reach = Math.max(reach, (frame.x + frame.box[2]) * artScale);
-    depth = Math.max(depth, (frame.y + frame.box[3]) * scaleY);
-    height = Math.max(height, -(frame.y + frame.box[1]) * scaleY);
+    reach = Math.max(reach, (frame.x + frame.box[2]) * artScale + HITBOX_PAD_FRONT);
+    depth = Math.max(depth, (frame.y + frame.box[3]) * scaleY + HITBOX_PAD_Y);
+    height = Math.max(height, -(frame.y + frame.box[1]) * scaleY + HITBOX_PAD_Y);
   }
+  const step = ROSTER[name].attackStep?.[code] ?? ATTACK_STEP[code];
+  if (step) reach += step.ticks * step.speed;
   return {code, startup, end, duration, reach, depth, height};
 }
 
@@ -173,7 +186,7 @@ const LOCATIONS = {
     headerTitle:'Напротив Кащенко',
     sub:'Лесная поляна и зрители',
     thumb:'assets/locations/park/park-0-0.jpg',
-    hasChase:true,
+    hasChase:false,
     drawAmbient: drawParkCrowd,
     world: { minX: -247, minY: -32, maxX: 1527, maxY: 855 },
     bounds: [-60, 1340],
@@ -634,7 +647,7 @@ function syncMatchupText(preserveMessage = false) {
     headerTitle.hidden = !onMap;
   }
   if (window.fightArkhangel?.isActive()) {
-    if (headerTitle) { headerTitle.textContent = 'ФИНАЛ · ПАТЛАЧ'; headerTitle.hidden = false; }
+    if (headerTitle) { headerTitle.textContent = 'КАЩЕНКО ФАЙТ'; headerTitle.hidden = false; }
     matchup.textContent = 'ТИТРЫ';
     return;
   }
@@ -877,7 +890,7 @@ function attack(f, action) {
   f.block = false;
   f.crouch = false;
   move(f, resolved);
-  const heavy = resolved === 220 || resolved === 230 || resolved === 240 || resolved === 245 || resolved === 260 || resolved === 270;
+  const heavy = resolved === 220 || resolved === 230 || resolved === 240 || resolved === 245 || resolved === 260 || resolved === 270 || (ROSTER[f.name].damage?.[resolved] ?? 0) >= 90;
   audio.playSwing(heavy, f.name);
   if (isOnlineHost()) netEvents.push({ e:'swing', heavy, fighter: f.name });
 }
@@ -1130,6 +1143,8 @@ function advance(f, enemy, cpu) {
       }
     }
     const duration = framesFor(f.name,f.attack).reduce((sum,frame)=>sum+Math.max(1,frame.time),0);
+    const step = ROSTER[f.name].attackStep?.[f.attack] ?? ATTACK_STEP[f.attack];
+    if (step && f.time < step.ticks) f.x += f.facing * step.speed;
     if (f.attack === 230 && f.time < LUNGE_FRAMES) f.x += f.facing * LUNGE_STEP;
     if (f.attack === 240 && f.time >= 6 && f.time < 13) f.x += f.facing * 3.5;
     if (f.attack === AIR_KICK) {
@@ -1203,8 +1218,14 @@ function hitBox(f) {
   const x2=f.x+(right+frame.x)*artScale*f.facing;
   const g = currentGround();
   const heightScale = ROSTER[f.name].heightScale ?? 1;
-  return {left:Math.min(x1,x2), right:Math.max(x1,x2),
-    top:g+f.y+(top+frame.y)*artScale*heightScale, bottom:g+f.y+(bottom+frame.y)*artScale*heightScale};
+  const padLeft = f.facing > 0 ? 0 : HITBOX_PAD_FRONT;
+  const padRight = f.facing > 0 ? HITBOX_PAD_FRONT : 0;
+  return {
+    left: Math.min(x1, x2) - padLeft,
+    right: Math.max(x1, x2) + padRight,
+    top: g + f.y + (top + frame.y) * artScale * heightScale - HITBOX_PAD_Y,
+    bottom: g + f.y + (bottom + frame.y) * artScale * heightScale + HITBOX_PAD_Y,
+  };
 }
 
 function drawDebugBoxes(poses) {
